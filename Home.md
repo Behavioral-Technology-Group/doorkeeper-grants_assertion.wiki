@@ -20,4 +20,88 @@ We will assume the provider-specific code is defined in a separate classes (eg. 
 
 ## Google
 
-The strategy described in the introduction is fully supported by Google as [CrossClientAuth](https://developers.google.com/identity/protocols/CrossClientAuth).
+The strategy described in the introduction is fully supported by Google as [CrossClientAuth](https://developers.google.com/identity/protocols/CrossClientAuth). Please follow the steps in the documentation provided by google (setting up an application in the Google API console, create server API key). The following request can be then constructed:
+
+```coffeescript
+$.post 'https://domain.com/oauth2/token',
+  client_id: d017e2ecd288d3141478af6667d9b7e1401e40b9c8e6dd290c52ad345bd7b99fe8
+  client_secret: 67ac711924cc8c46cd4395c13cfe4af91eda740dd8dc27afbf0303492445b02ffc
+  grant_type: assertion
+  provider: google
+  assertion: <auth_token>
+```
+
+Then we need to add the following declaration to `config/initializers/doorkeeper.rb`:
+```ruby
+resource_owner_from_assertion do
+    provider = params[:provider]
+    if provider == "google"
+      g = ExternalAuthorize::Google.new(params[:assertion])
+      g.get_user!
+    end
+end
+```
+
+And the class itself might look like:
+
+```ruby
+# extenal_auth_google.rb
+module ExternalAuth
+  class Google
+      def initialize(access_code, user_token)
+        @access_code = access_code
+        @user_token = user_token
+        @user_data = user_data
+      end
+
+      def app_auth_data
+        return {client_id: Rails.application.secrets[:google_api_key], client_secret: Rails.application.secrets[:google_api_secret]}
+      end
+
+      def fetch_access_token
+        if @access_token.present?
+          @access_token
+        else
+          uri = URI.parse("https://www.googleapis.com/oauth2/v3/token")
+          params = {
+              client_id: app_auth_data[:client_id],
+              client_secret: app_auth_data[:client_secret],
+              grant_type: 'authorization_code',
+              code: @access_code
+          }
+          response = Net::HTTP.post_form(uri, params)
+          data = JSON.parse(response.body)
+          if data['access_token'].present?
+            @access_token ||= data['access_token']
+          else
+            puts data
+            nil
+          end
+        end
+      end
+
+    def user_data
+      access_token = fetch_access_token
+      if access_token.present?
+        google = URI.parse('https://www.googleapis.com/plus/v1/people/me?access_token=' +
+                               access_token)
+        response = Net::HTTP.get_response(google)
+        JSON.parse(response.body)
+      else
+        nil
+      end
+    end
+
+    def get_user!
+      if @user_data.present?
+        # below you should implement the logic to find/create a user in your app basing on @user_data
+        # It should return a user object
+        User.authorize_from_external(@user_data)
+      else
+        nil
+      end
+    end
+  end
+end
+
+```
